@@ -1,226 +1,190 @@
-# 🧲 Ferrite (Beta)
+# 🧲 Ferrite v2
 
-> *Rust-powered AI sidecar for VS Code*
+> **本機優先（Local-First）、開源、極致低 Token 消耗的個人通用型 AI Harness（Windows x64）**
 
-一個以 Rust 打造核心引擎的 VS Code AI 編碼助手，支援 **DeepSeek**、**OpenAI**、**Anthropic (Claude)** 及 **Ollama** 等多種 AI 供應商。
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
+[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](https://github.com/Mariuscheng/Ferrite/releases)
+[![Built with Rust & Tauri v2](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Tauri%20v2-orange.svg)](docs/ARCHITECTURE.md)
 
-> ⚠️ **Beta 階段**：此擴充功能仍在測試中，功能可能變動，歡迎回報問題。
-
----
-
-## 架構
-
-```
-┌─────────────────────────────────────┐
-│         VS Code 擴充功能              │
-│  ┌───────────────────────────────┐  │
-│  │  Webview UI (聊天介面)         │  │
-│  └───────────┬───────────────────┘  │
-│              │ JSON-RPC (stdio)      │
-│  ┌───────────▼───────────────────┐  │
-│  │  Rust Sidecar (ferrite-agent) │  │
-│  │  - AI Provider 路由            │  │
-│  │  - 工具呼叫 (Tool Calls)       │  │
-│  │  - 對話管理                    │  │
-│  └───────────────────────────────┘  │
-└─────────────────────────────────────┘
-```
-
-擴充功能由兩部分組成：
-
-- **TypeScript 前端**（`vscode-ext/`）：負責 VS Code 整合、設定同步、Webview UI
-- **Rust 後端**（`src/`）：作為 sidecar 行程執行，處理 AI API 呼叫、工具執行、對話管理
+Ferrite v2 是一個獨立安裝於本機的 **Tauri v2（Rust In-Process 核心 + TypeScript UI + 離線 `mermaid.js`）** 桌面應用與 CLI 工具，專為「**建立與改寫程式碼、PDF / Office 文件、本地修圖與圖表**」打造，並以 **DeepSeek Context Caching + Ollama 本機零成本輔助**為核心，將整體 Token 消耗壓低至傳統作法的 **13%**（實測 **-87.0%**）。
 
 ---
 
-## 支援的 AI 供應商
+## 系統架構一覽
 
-| 供應商 | 設定值 | 需要 API Key | 支援原生 Tool Calls |
+```mermaid
+flowchart TB
+    UI["Tauri v2 Windows 桌面 UI (TypeScript + Vite + 離線 mermaid.js)"]
+    CLI["ferrite-cli (status / inspect / snapshots / bench / async rpc)"]
+
+    subgraph Core["ferrite-core (In-Process Rust，無 Sidecar 開銷)"]
+        Gov["Token Governor\n(Blob 卸載 / 歷史摺疊 / 預算壓縮 / Cache 鎖定)"]
+        State["本機儲存\n(SQLite / AppData Shadow Snapshot / Windows 憑證管理員)"]
+    end
+
+    subgraph Engines["三大能力引擎 (Lazy Tool Groups 按需載入)"]
+        Code["ferrite-tools-code\ntree-sitter 大綱 / repo_map / Diff / Shell"]
+        Doc["ferrite-tools-doc\nMD / PDF / DOCX / XLSX / PPTX / CSV"]
+        Img["ferrite-tools-image\n純 Rust 本地修圖 / resvg SVG→PNG / Ollama VLM"]
+    end
+
+    subgraph Models["雙模型協作"]
+        DS["DeepSeek (主力推理 + Context Cache)"]
+        OL["Ollama (本機 $0 VLM 視覺橋接 / 原生工具 / 全離線)"]
+    end
+
+    UI --> Core
+    CLI --> Core
+    Core --> Engines
+    Core --> Models
+```
+
+完整系統設計與重構規格請參閱：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+---
+
+## 核心特色
+
+- 🧠 **Token Economy 治理引擎（Token Governor）**：
+  - **DeepSeek Context Caching 最佳化**：鎖定 System Prompt 前綴位元組不變、原生 Tool Calls 不重複輸出工具說明、即時追蹤 `prompt_cache_hit_tokens` 與估算費用。
+  - **Lazy Tool Groups（按需載入）**：預設僅啟用 `Core + Code`，處理文件或圖片時透過 `enable_toolset` 或頂部切換鈕動態掛載 `Document` / `Image`。
+  - **Blob Store + 歷史輸出摺疊**：超過 `4 KB / 120 行` 的工具輸出自動卸載為 `@blob:<id>` 並保留頭尾預覽；過期工具輸出自動摺疊為單行墓碑，達 75% 預算時以不拆散 tool-call 配對的方式安全壓縮。
+- 💻 **程式碼引擎 (`ferrite-tools-code`)**：`tree-sitter` 多語言（Rust / TS / TSX / JS / Python / MD / TOML）符號大綱（`code_outline`）、`.gitignore` 感知 `repo_map`、精準 Diff 與安全指令執行。
+- 📄 **全文件引擎 (`ferrite-tools-doc`)**：支援 **Markdown、PDF、DOCX、XLSX、PPTX、CSV** 結構化檢視（`doc_inspect`）、局部讀取（`doc_read`）、新建（`doc_create`）、保留原樣式局部改寫（`doc_patch`）與本地零 Token `pdf_merge` / `pdf_split`（絕不把原始 OOXML 灌進 LLM）。
+- 🎨 **純 Rust 本地修圖 + Ollama 視覺橋接 (`ferrite-tools-image`)**：
+  - 單次工具呼叫串聯多步 Pipeline（`image_edit`：縮放、裁切、旋轉、翻轉、亮度／對比／模糊／銳化／灰階、補邊與 PNG/JPG/WebP 轉檔）、浮水印與拼圖（`image_composite`）、標註框／遮罩／馬賽克（`image_annotate`）、批次資料夾修圖（`image_batch`）、`resvg` SVG 轉高解析 PNG（`svg_to_png`）。
+  - **Ollama 本地 VLM 視覺橋接（`image_understand`）**：以 **$0 API 費用**補足 DeepSeek 文字 API 無法看圖的缺口。
+- 📊 **離線 `mermaid.js` 互動圖表**：嚴格 CSP 與 `securityLevel: 'strict'`、串流防閃爍、滾輪縮放與拖曳平移、深淺色主題同步、語法錯誤一鍵請 AI 修正、一鍵匯出 SVG 或透過 Rust `resvg` 轉 2x 高解析 PNG 至工作區。
+- 🔒 **開源本機安全設計**：Windows Credential Manager（`keyring`）存 API Key、SQLite（`%APPDATA%\ferrite\ferrite.db`）存對話與遙測、AppData **Shadow Snapshots** 支援一鍵原子還原且絕不汙染工作區。
+
+---
+
+## 實測 Token 經濟效益（`ferrite bench`）
+
+| 測試場景 | 傳統作法 Tokens | Ferrite v2 Tokens | 降幅 | 核心機制 |
+|---|---:|---:|---:|---|
+| Prompt + 工具 Schema | 6,348 | 1,625 | **-74.4%** | 移除重複工具說明 + Lazy Tool Groups |
+| 程式碼導覽（240 行 Rust） | 2,268 | 330 | **-85.4%** | `tree-sitter` `code_outline` 取代整檔讀取 |
+| Word 文件檢視（35 章節 DOCX） | 2,472 | 467 | **-81.1%** | 結構化 `doc_inspect` 取代原始 OOXML |
+| 5 輪大型工具輸出對話 | 16,711 | 1,225 | **-92.7%** | BlobStore 卸載 + 過期工具輸出自動摺疊 |
+| 圖表繪製（4 節點架構圖） | 347 | 22 | **-93.7%** | `mermaid.js` 語法 + Rust `resvg` 轉 PNG |
+| **合計** | **28,146** | **3,669** | **-87.0%** | **搭配 DeepSeek Context Cache 折扣更顯著** |
+
+---
+
+## 下載安裝（Windows x64）
+
+前往 [GitHub Releases](https://github.com/Mariuscheng/Ferrite/releases) 下載對應版本（無須另外安裝 Node.js 或 Rust，自動使用 Windows 10/11 內建 WebView2）：
+
+- **安裝版**：`Ferrite_*_x64-setup.exe`（NSIS，使用者層安裝免管理員權限）或 `.msi`
+- **綠色免安裝版**：`Ferrite_windows_x64_portable.zip`（含 `Ferrite.exe` 桌面版與 `ferrite-cli.exe`）
+- **純命令列工具**：`ferrite-cli_windows_x64.zip`
+- 隨附 `SHA256SUMS.txt` 供驗證檔案完整性（安全性與 SmartScreen 說明見 [SECURITY.md](SECURITY.md)）。
+
+---
+
+## 支援的 AI 供應商與雙模型設定
+
+| 供應商 | 定位 | 原生 Tool Calls | 真實串流 | 備註 |
+|---|---|---|---|---|
+| **DeepSeek** | 主力推理與編排 | ✅ | ✅ (SSE + Reasoning) | 內建 `prompt_cache_hit_tokens` 命中率與費用追蹤 |
+| **Ollama** | 本機零成本輔助 / 全離線 | ✅ | ✅ (NDJSON) | 支援本機 VLM 視覺橋接（如 `qwen2.5vl` / `gemma3`），API 費用 $0 |
+| **OpenAI / Anthropic** | 可擴充供應商 | ✅ | ✅ | 可於桌面端設定視窗直接切換 |
+
+### 推薦本機 Ollama 搭配（選配，開啟本地看圖與離線模式）
+
+```powershell
+# 1. 本地視覺模型（供 image_understand 替 DeepSeek 看圖，$0 API 費用）
+ollama pull qwen2.5vl
+
+# 2. 本地程式碼／全離線模型（無網路時可直接切換為主模型）
+ollama pull qwen2.5-coder
+```
+
+---
+
+## 可用工具清單（按 Lazy Tool Group 分組）
+
+| 群組 | 載入方式 | 工具 | 說明 |
 |---|---|---|---|
-| DeepSeek | `deepseek` | ✅ | ✅ |
-| OpenAI | `openai`（亦接受 `azure` 別名） | ✅ | ✅ |
-| Anthropic | `anthropic` | ✅ | ✅ |
-| Ollama | `ollama` | ❌（本機） | ❌ |
+| **Core** | 預設啟用 | `read_file`、`write_file`、`replace_in_file`、`search_files`、`list_files`、`read_blob`、`enable_toolset` | 含硬上限截斷、Blob 補讀與按需啟用其他工具群組 |
+| **Code** | 預設啟用 | `code_outline`、`repo_map`、`apply_diff`、`list_diff`、`get_file_diff`、`execute_command`、`compile`、`run_tests`、`create_project` | `tree-sitter` AST 符號大綱、`.gitignore` 專案地圖、安全指令執行 |
+| **Document** | 按需啟用 | `doc_inspect`、`doc_read`、`doc_create`、`doc_patch`、`pdf_merge`、`pdf_split` | Markdown / DOCX / PPTX / XLSX / CSV / PDF 結構化讀寫與合併拆頁 |
+| **Image** | 按需啟用 | `image_inspect`、`image_edit`、`image_composite`、`image_annotate`、`image_batch`、`svg_to_png`、`image_understand` | 純 Rust 本地修圖、馬賽克／標註、批次處理、SVG 轉 PNG、Ollama VLM |
 
 ---
 
-## 功能
+## CLI 指令速查
 
-- 🗨️ **對話式聊天介面**：在 VS Code 側邊欄直接與 AI 對話
-- 🔧 **自動工具呼叫**：AI 可以讀取檔案、修改程式碼、執行指令、搜尋專案
-- 📂 **工作區感知**：AI 能瀏覽和理解你的整個專案結構
-- 🌊 **串流回應**：即時顯示 AI 生成內容
-- 🧠 **思考模式（Reasoning）**：AI 回覆前先進行分析與規劃（支援 DeepSeek reasoning）
-- 📋 **編輯計劃（Edit Plan）**：AI 先產出修改方案（plan），可預覽、套用並執行驗證
-- 🧪 **驗證執行（Validation）**：對修改後的專案執行編譯 / 測試命令驗證結果
-- 📑 **原生 Diff 預覽編輯器**：以 VS Code 原生 diff 編輯器檢視套用前後的變更
-- 📺 **終端機輸出**：顯示 `execute_command` 的即時輸出，並隨對話保存 / 恢復
-- 🖼️ **圖片附件**：可直接在對話中附加圖片（依供應商能力）
-- 🔄 **自動重試**：API 暫時性錯誤（429 / 5xx）自動重試 3 次，指數退避
-- ⚙️ **細緻設定**：供應商、模型、溫度、逾時時間、Shell 模板、最大工具呼叫次數皆可調
-- 💾 **對話管理**：支援多個對話、重命名、刪除、清除歷史
-
----
-
-## 可用工具
-
-AI 可以呼叫以下工具來操作你的專案：
-
-| 工具 | 說明 |
-|---|---|
-| `read_file` | 讀取檔案內容 |
-| `write_to_file` | 建立或覆寫檔案 |
-| `replace_in_file` | 精準替換檔案片段 |
-| `search_files` | 以正則表達式搜尋專案 |
-| `list_files` | 列出目錄內容 |
-| `execute_command` | 執行 CLI 指令 |
-| `create_project` | 建立新專案結構 |
-| `compile` | 編譯專案 |
-| `run_tests` | 執行測試 |
-| `apply_diff` | 以 unified diff 套用變更（支援 fuzz 模糊匹配、dry-run 預覽、自動 `.ferrite-bak` 備份） |
-| `list_diff` | 列出 Agent 透過 `apply_diff` 修改過的檔案 |
-| `get_file_diff` | 取得單一檔案修改前後的 unified diff |
-
----
-
-## 安裝（開發者）
-
-### 前置需求
-
-- [Node.js](https://nodejs.org/) 18+
-- [Rust](https://www.rust-lang.org/) 1.75+
-- [VS Code](https://code.visualstudio.com/) 1.125+
-
-### 建置步驟
-
-```bash
-# 1. 安裝 npm 依賴
-npm install
-
-# 2. 編譯 Rust sidecar
-cargo build --release
-
-# 3. 複製 sidecar 執行檔
-node scripts/copy-binary.js
-
-# 4. 編譯 TypeScript
-npm run compile
-
-# 5. 打包 .vsix
-npx vsce package
+```powershell
+ferrite status            # 檢視目前供應商、模型與 %APPDATA%\ferrite 路徑
+ferrite inspect .         # 輸出精簡工作區概覽與預估 Token 成本
+ferrite snapshots .       # 列出目前工作區的 AppData Shadow Snapshots
+ferrite bench             # 執行 5 場景 Token Economy 基準測試
+ferrite rpc               # 啟動非同步 JSON-RPC 2.0 stdio 伺服器
 ```
-
-### 安裝 .vsix
-
-```bash
-code --install-extension ferrite-0.1.0.vsix
-```
-
-或在 VS Code 中：`Extensions` → `...` → `Install from VSIX...`
-
----
-
-## 設定
-
-在 VS Code 設定中搜尋 `ferrite`，或於 `settings.json` 手動設定：
-
-```json
-{
-  "ferrite.provider": "deepseek",
-  "ferrite.apiKey": "sk-your-api-key-here",
-  "ferrite.model": "deepseek-chat",
-  "ferrite.endpoint": "https://api.deepseek.com",
-  "ferrite.temperature": 0.3,
-  "ferrite.timeoutSeconds": 120,
-  "ferrite.reasoning": false,
-  "ferrite.reasoningEffort": "high",
-  "ferrite.maxToolIterations": 25,
-  "ferrite.shell": "cmd /C {cmd}"
-}
-```
-
-### 使用 Ollama（本機）
-
-```json
-{
-  "ferrite.provider": "ollama",
-  "ferrite.model": "llama3",
-  "ferrite.endpoint": "http://localhost:11434/v1"
-}
-```
-
-使用 Ollama 時不需設定 `apiKey`。
 
 ---
 
 ## 專案結構
 
-```
-├── src/                    # Rust 原始碼（sidecar）
-│   ├── main.rs             # 進入點、JSON-RPC 伺服器
-│   ├── config.rs           # 設定管理
-│   ├── providers.rs        # AI 供應商抽象層
-│   ├── providers/          # 各供應商實作
-│   │   ├── deepseek.rs
-│   │   ├── openai.rs
-│   │   ├── openai_compat.rs # OpenAI 相容格式共用工具
-│   │   ├── anthropic.rs
-│   │   └── ollama.rs
-│   ├── tools/              # 工具實作
-│   │   ├── diff_ops.rs     # Diff 套用 / 預覽 / 備份
-│   │   ├── file_ops.rs
-│   │   ├── command.rs
-│   │   ├── project.rs
-│   │   └── registry.rs
-│   ├── session.rs          # 對話管理
-│   ├── agent.rs            # Agent 主邏輯
-│   ├── context.rs          # 工作區上下文
-│   ├── tool_parser.rs      # AI 回應中的工具呼叫解析
-│   ├── edit_plan.rs        # 編輯計劃
-│   └── rpc.rs              # JSON-RPC 協定
-├── vscode-ext/             # TypeScript 擴充功能
-│   ├── extension.ts        # 擴充功能入口
-│   ├── sidecar.ts          # Sidecar 行程管理
-│   ├── chatView.ts         # Webview 提供者
-│   ├── constants.ts        # 常數定義（模型清單、Endpoint 預設）
-│   └── webview/
-│       └── content.ts      # Webview HTML 模板
-├── webview/                # Webview 前端
-│   ├── client.js           # RPC 客戶端
-│   ├── markdown.js         # Markdown 渲染
-│   ├── stream.js           # 串流處理
-│   ├── session-ui.js       # 對話 UI
-│   ├── plan-ui.js          # 計劃顯示 UI
-│   ├── diff-ui.js          # Diff 預覽 UI
-│   ├── terminal.js         # 終端機輸出 UI
-│   ├── dom-helpers.js      # DOM 輔助函式
-│   ├── toast.js            # 通知元件
-│   └── styles.css          # 樣式
-├── scripts/                # 建置腳本
-├── Cargo.toml              # Rust 依賴
-├── package.json            # Node 依賴 + 擴充功能資訊
-└── .vscodeignore           # vsce 打包排除清單
+```text
+ferrite/
+├── .github/workflows/
+│   ├── ci.yml                   # Windows CI（TS build / clippy / test / Token Benchmark）
+│   └── release.yml              # 推 Tag (v*) 自動打包 NSIS / MSI / Portable / CLI 至 GitHub Releases
+├── apps/
+│   └── desktop/                 # Tauri v2 Windows 獨立桌面應用
+│       ├── src/                 # TypeScript + Vite + 離線 mermaid.js + Token 儀表板 + Snapshot 時間軸
+│       └── src-tauri/           # In-Process Rust 後端（直接連結 ferrite-core，無 Sidecar）
+├── crates/
+│   ├── ferrite-protocol/        # 共享多模態 ContentBlock、ToolGroup、RPC 與遙測型別
+│   ├── ferrite-tools-code/      # tree-sitter 符號大綱與 .gitignore 感知 repo_map
+│   ├── ferrite-tools-doc/       # Markdown / DOCX / PPTX / XLSX / CSV / PDF 結構化引擎
+│   ├── ferrite-tools-image/     # 純 Rust 本地修圖、resvg SVG 轉 PNG、Ollama VLM 橋接
+│   ├── ferrite-core/            # 核心引擎（Token Governor / SQLite / Blob / Snapshot / Keychain / Benchmark）
+│   └── ferrite-cli/             # 獨立 CLI（status / inspect / snapshots / bench / async rpc）
+├── docs/ARCHITECTURE.md         # Ferrite v2 系統架構設計文件
+├── CONTRIBUTING.md              # Windows 開發與發布指南
+└── SECURITY.md                  # 隱私、Windows 憑證管理與安全政策
 ```
 
 ---
 
-## API Key 安全
+## 從原始碼建置（Windows x64）
 
-- API Key **永遠不會**儲存在專案原始碼中
-- Key 透過 VS Code 設定介面輸入（`ferrite.apiKey`），儲存在本機 VS Code 設定檔（不進 Git）
-- 專案預設 `apiKey` 為空字串，無硬編碼金鑰
+```powershell
+# 1. 安裝並建置桌面端前端（離線打包 mermaid.js 至 apps/desktop/dist）
+npm --prefix apps\desktop install
+npm --prefix apps\desktop run build
+
+# 2. 執行全 Workspace 靜態檢查、測試與 Token 基準測試
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run -p ferrite-cli -- bench
+
+# 3. 啟動 Tauri v2 桌面端開發模式
+npm --prefix apps\desktop run tauri dev
+```
+
+更多開發與發版細節請參閱 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+---
+
+## 本機資料與隱私
+
+所有執行期資料皆集中於 `%APPDATA%\ferrite\`（不汙染使用者工作區）：
+
+```text
+%APPDATA%\ferrite\
+├── config.toml      # 非敏感設定（API Key 改存於 Windows 憑證管理員）
+├── ferrite.db       # SQLite 對話與 Token Telemetry 資料庫
+├── blobs\           # 大型工具輸出 Content-Addressable 暫存
+└── snapshots\       # 修改前 Shadow Snapshots（支援一鍵原子還原）
+```
 
 ---
 
 ## 授權
 
-MIT License
-
----
-
-## 已知限制
-
-- 部分 AI 供應商不支援原生 tool_calls，依賴文字解析
-- Windows 上 `execute_command` 預設使用 `cmd /C {cmd}`，與 Unix shell 行為有差異（可透過 `ferrite.shell` 自訂模板）
-- Ollama 工具呼叫僅支援文字解析模式（無原生 function calling）
-- 圖片附件是否可用取決於所選供應商與模型是否支援多模態輸入
+MIT License — 詳見 [LICENSE.md](LICENSE.md)。
