@@ -1,0 +1,33 @@
+[package]
+name = "ferrite-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Ferrite v2 core AI harness engine — token governor, providers, sessions, and local tools"
+
+[dependencies]
+ferrite-protocol = { workspace = true }
+ferrite-tools-code = { workspace = true }
+ferrite-tools-doc = { workspace = true }
+ferrite-tools-image = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+reqwest = { workspace = true }
+uuid = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+dirs = { workspace = true }
+regex-lite = { workspace = true }
+shlex = { workspace = true }
+similar = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+rusqlite = { workspace = true }
+keyring = { workspace = true }
+zip = { workspace = true }

@@ -1,0 +1,29 @@
+[package]
+name = "ferrite-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Ferrite v2 standalone Tauri v2 desktop application (Windows-first)"
+
+[lib]
+name = "ferrite_desktop_lib"
+# Desktop-only: omit `cdylib`/`staticlib` (mobile-only in Tauri v2) so Windows
+# does not emit an unused unsigned `ferrite_desktop_lib.dll`.
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+ferrite-core = { workspace = true }
+ferrite-protocol = { workspace = true }
+ferrite-tools-image = { workspace = true }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

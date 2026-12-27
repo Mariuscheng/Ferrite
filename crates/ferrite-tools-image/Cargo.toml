@@ -1,0 +1,17 @@
+[package]
+name = "ferrite-tools-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Ferrite v2 local deterministic image editing, SVG rendering, and Ollama Vision bridge"
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = { workspace = true }
+image = { workspace = true }
+imageproc = { workspace = true }
+reqwest = { workspace = true }
+resvg = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

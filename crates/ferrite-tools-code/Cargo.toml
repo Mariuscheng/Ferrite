@@ -1,0 +1,17 @@
+[package]
+name = "ferrite-tools-code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Ferrite v2 code intelligence tools — tree-sitter AST outlines and gitignore-aware repo maps"
+
+[dependencies]
+anyhow = { workspace = true }
+ignore = { workspace = true }
+serde = { workspace = true }
+tree-sitter = { workspace = true }
+tree-sitter-javascript = { workspace = true }
+tree-sitter-python = { workspace = true }
+tree-sitter-rust = { workspace = true }
+tree-sitter-typescript = { workspace = true }

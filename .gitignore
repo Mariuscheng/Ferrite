@@ -1,0 +1,24 @@
+# ---- Rust build artifacts ----
+target/
+
+# ---- Node / Frontend / Tauri ----
+node_modules/
+dist/
+apps/desktop/src/generated/
+
+# ---- Ferrite runtime artifacts ----
+.ferrite/
+*.ferrite-bak
+
+# ---- Logs ----
+*.log
+
+# ---- IDE / Editor ----
+.vscode/
+.idea/
+
+# ---- OS files ----
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini

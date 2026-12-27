@@ -1,0 +1,17 @@
+[package]
+name = "ferrite-tools-doc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Ferrite v2 structured document tools — Markdown, PDF, DOCX, XLSX, PPTX"
+
+[dependencies]
+anyhow = { workspace = true }
+calamine = { workspace = true }
+lopdf = { workspace = true }
+quick-xml = { workspace = true }
+rust_xlsxwriter = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+zip = { workspace = true }

@@ -1,0 +1,116 @@
+name: Release (Windows x64)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-windows:
+    name: Build & Publish Windows x64 Release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install desktop frontend dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build desktop frontend
+        run: npm --prefix apps/desktop run build
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run test suite before publishing
+        run: cargo test --workspace
+
+      - name: Build Tauri Windows installers (NSIS .exe & .msi)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Ferrite ${{ github.ref_name }}'
+          releaseBody: |
+            ## Ferrite ${{ github.ref_name }} (Windows x64)
+
+            本機優先、低 Token 消耗的個人 AI Harness（支援程式碼 AST、PDF/DOCX/XLSX/PPTX、純 Rust 本地修圖與離線 `mermaid.js`）。
+
+            ### 下載選擇
+            - **安裝版**：`Ferrite_*_x64-setup.exe`（NSIS，免管理員權限）或 `.msi`
+            - **綠色免安裝版**：`Ferrite_windows_x64_portable.zip`（含桌面版 + `ferrite.exe` CLI）
+            - **純 CLI 工具**：`ferrite-cli_windows_x64.zip`
+
+            > 註：未經商業簽章的開源 Windows 執行檔首次啟動可能觸發 SmartScreen 提示，可比對 `SHA256SUMS.txt` 驗證完整性。
+          releaseDraft: true
+          prerelease: false
+
+      - name: Build release CLI binary
+        run: cargo build --release -p ferrite-cli
+
+      - name: Package Portable ZIP, CLI ZIP, and SHA256SUMS
+        shell: pwsh
+        run: |
+          $dist = "release-artifacts"
+          New-Item -ItemType Directory -Force $dist | Out-Null
+
+          # 1. Portable Desktop + CLI bundle
+          $portableDir = "$dist/Ferrite-portable"
+          New-Item -ItemType Directory -Force $portableDir | Out-Null
+          Copy-Item "target/release/ferrite-desktop.exe" "$portableDir/Ferrite.exe"
+          Copy-Item "target/release/ferrite.exe" "$portableDir/ferrite-cli.exe"
+          Copy-Item "README.md", "LICENSE.md" $portableDir
+          Compress-Archive -Path "$portableDir/*" -DestinationPath "$dist/Ferrite_windows_x64_portable.zip" -Force
+
+          # 2. Standalone CLI bundle
+          $cliDir = "$dist/ferrite-cli"
+          New-Item -ItemType Directory -Force $cliDir | Out-Null
+          Copy-Item "target/release/ferrite.exe" "$cliDir/ferrite.exe"
+          Copy-Item "LICENSE.md" $cliDir
+          Compress-Archive -Path "$cliDir/*" -DestinationPath "$dist/ferrite-cli_windows_x64.zip" -Force
+
+          # 3. Generate SHA256SUMS.txt covering portable, CLI, and Tauri installers
+          $hashTargets = @(
+            "$dist/Ferrite_windows_x64_portable.zip",
+            "$dist/ferrite-cli_windows_x64.zip"
+          )
+          Get-ChildItem "target/release/bundle" -Recurse -Include *.exe,*.msi -ErrorAction SilentlyContinue | ForEach-Object {
+            $hashTargets += $_.FullName
+          }
+          $lines = foreach ($f in $hashTargets) {
+            if (Test-Path $f) {
+              $h = (Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLower()
+              "$h  $(Split-Path $f -Leaf)"
+            }
+          }
+          $lines | Set-Content "$dist/SHA256SUMS.txt" -Encoding UTF8
+
+      - name: Upload Portable ZIP, CLI ZIP, and SHA256SUMS to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload ${{ github.ref_name }} `
+            release-artifacts/Ferrite_windows_x64_portable.zip `
+            release-artifacts/ferrite-cli_windows_x64.zip `
+            release-artifacts/SHA256SUMS.txt `
+            --clobber
